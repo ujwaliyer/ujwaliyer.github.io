@@ -1,4 +1,539 @@
-<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en"><generator uri="https://jekyllrb.com/" version="4.4.1">Jekyll</generator><link href="https://ujwaliyer.com/feed.xml" rel="self" type="application/atom+xml" /><link href="https://ujwaliyer.com/" rel="alternate" type="text/html" hreflang="en" /><updated>2025-11-26T00:15:59+05:30</updated><id>https://ujwaliyer.com/feed.xml</id><title type="html">Ujwal Iyer</title><subtitle>Learnings, Experiments &amp; Notes.</subtitle><entry><title type="html">A working raspberry pi voice chat bot version 1</title><link href="https://ujwaliyer.com/posts/VoiceChatbot-v1/" rel="alternate" type="text/html" title="A working raspberry pi voice chat bot version 1" /><published>2025-11-25T00:00:00+05:30</published><updated>2025-11-25T00:00:00+05:30</updated><id>https://ujwaliyer.com/posts/VoiceChatbot-v1</id><content type="html" xml:base="https://ujwaliyer.com/posts/VoiceChatbot-v1/"><![CDATA[<p>This post walks through the full system I built:</p>
+<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en"><generator uri="https://jekyllrb.com/" version="4.4.1">Jekyll</generator><link href="https://ujwaliyer.com/feed.xml" rel="self" type="application/atom+xml" /><link href="https://ujwaliyer.com/" rel="alternate" type="text/html" hreflang="en" /><updated>2027-01-01T17:49:44+05:30</updated><id>https://ujwaliyer.com/feed.xml</id><title type="html">Ujwal Iyer</title><subtitle>Learnings, Experiments &amp; Notes.</subtitle><entry><title type="html">Which AI model is good enough- Why I am building InferenceIQ</title><link href="https://ujwaliyer.com/posts/InferenceIQ/" rel="alternate" type="text/html" title="Which AI model is good enough- Why I am building InferenceIQ" /><published>2027-01-01T00:00:00+05:30</published><updated>2027-01-01T00:00:00+05:30</updated><id>https://ujwaliyer.com/posts/InferenceIQ</id><content type="html" xml:base="https://ujwaliyer.com/posts/InferenceIQ/"><![CDATA[<p>Say your company builds an assistant that answers employee questions like <em>“I am booking a hotel in London at USD 260 a night. Is that allowed?”</em></p>
+
+<p>Behind it sits an AI model and somebody has to pick which one. A bigger model is usually smarter, but also slower and more expensive. Most of the time the choice is made by trying a few questions, liking the answers and moving on.</p>
+
+<p>Then the bill arrives, and nobody can answer a simple question: <strong>could a smaller, cheaper model have done this job?</strong></p>
+
+<p>InferenceIQ is what I am building as a learning tool to answer above questions with evidence. It asks different models the same questions, checks every answer, and keeps a record of what it cost. This post explains the idea from scratch: what it does, why I built it this way, which open-source tools it uses and what you can take from it even if you never run it.</p>
+
+<hr />
+
+<h2 id="1-a-few-words-you-need-first">1. A few words you need first</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>Word</th>
+      <th>What it means here</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Model</strong></td>
+      <td>The AI that reads text and writes a reply (an LLM, or large language model)</td>
+    </tr>
+    <tr>
+      <td><strong>1B, 3B, 4B</strong></td>
+      <td>Model size, in billions of parameters. Bigger usually means smarter and slower</td>
+    </tr>
+    <tr>
+      <td><strong>Inference</strong></td>
+      <td>One use of a model: you send text, it replies</td>
+    </tr>
+    <tr>
+      <td><strong>Token</strong></td>
+      <td>A small piece of text, often a word or part of one. Cost and speed are counted in tokens</td>
+    </tr>
+    <tr>
+      <td><strong>Prompt</strong></td>
+      <td>The instructions and question you send to the model</td>
+    </tr>
+    <tr>
+      <td><strong>RAG</strong></td>
+      <td>First search your documents, then hand the relevant paragraphs to the model along with the question</td>
+    </tr>
+    <tr>
+      <td><strong>Evaluation (“eval”)</strong></td>
+      <td>A test for AI: fixed questions with known correct answers</td>
+    </tr>
+    <tr>
+      <td><strong>Grader</strong></td>
+      <td>The piece of code that marks an answer pass or fail</td>
+    </tr>
+    <tr>
+      <td><strong>Ollama</strong></td>
+      <td>A free tool that runs AI models on your own computer</td>
+    </tr>
+  </tbody>
+</table>
+
+<hr />
+
+<h2 id="2-why-this-matters">2. Why this matters</h2>
+
+<p>If you ship an AI feature, you will be asked:</p>
+
+<ul>
+  <li>Is the cheaper model good enough?</li>
+  <li>We edited the prompt- did something break?</li>
+  <li>That answer was wrong. But why was it wrong- Did it search the wrong document, did the model make a mistake, or did the system fail, if yes then where?</li>
+</ul>
+
+<p>Good tools already exist for parts of this. Some route your requests to models (LiteLLM, Portkey). Some record and score answers (Langfuse, Promptfoo). I wanted to learn the full loop by building it:</p>
+
+<pre><code class="language-mermaid">flowchart LR
+  A[Decide what&lt;br/&gt;good enough means] --&gt; B[Ask every model&lt;br/&gt;the same questions] --&gt; C[Mark the answers] --&gt; D[Compare quality,&lt;br/&gt;speed and cost] --&gt; E[Approve or reject&lt;br/&gt;the change]
+</code></pre>
+
+<hr />
+
+<h2 id="3-what-inferenceiq-is">3. What InferenceIQ is</h2>
+
+<p>In one sentence: <strong>it tells you which AI setup to use for each job, and shows the proof.</strong></p>
+
+<p><strong>A “setup” is more than the model.</strong> It is the model plus its settings, its prompt and where it runs. Change any one of these and the answers can change, so each combination is tested as its own candidate. The tool calls it a <em>configuration</em>.</p>
+
+<p><strong>“Best” depends on the job.</strong> Sorting a help-desk request and deciding whether an expense is allowed are different jobs. Each gets its own minimum standard:</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Question</th>
+      <th>How it is judged</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Is it right often enough?</td>
+      <td>Share of answers that pass, against a pass mark</td>
+    </tr>
+    <tr>
+      <td>Is it fast enough?</td>
+      <td>A time limit per answer</td>
+    </tr>
+    <tr>
+      <td>What does it cost?</td>
+      <td>Cost per <strong>correct</strong> answer</td>
+    </tr>
+    <tr>
+      <td>May the data leave the building?</td>
+      <td>Recorded per job. Not enforced yet, because everything so far runs on my laptop</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>Cost per correct answer matters because a wrong answer is not a bargain. In my simulation, the smallest model cost about half as much per question as the biggest one, but passed so rarely that each <strong>correct</strong> answer cost about 60% more.</p>
+
+<p><strong>Who would use it?</strong> I had these people in mind: a product manager who has to justify a model choice, an engineer who has to show a change broke nothing, and whoever watches the AI bill. I have not interviewed any of them, so that is an assumption.</p>
+
+<p><strong>What it is not:</strong> a chatbot, a new AI model, a replacement for the tools above, or a finished product. It is a learning and portfolio project.</p>
+
+<hr />
+
+<h2 id="4-my-setup">4. My setup</h2>
+
+<p>Everything runs on an ordinary Windows laptop: about 15 GB of memory and no graphics card (GPU). Three free models run through Ollama: a 1B and a 3B Llama, and a 4B Qwen.</p>
+
+<p>I spent no money on AI services. The “cost” you will see is a <strong>simulated</strong> estimate of running the laptop, and is labelled that way.</p>
+
+<p>The laptop is slow. Testing 90 questions on three models took about three hours.</p>
+
+<hr />
+
+<h2 id="5-how-the-system-is-put-together">5. How the system is put together</h2>
+
+<p>There are two pieces, kept deliberately apart:</p>
+
+<ul>
+  <li><strong>The assistant</strong>, the app being tested. It answers policy questions for a made-up company.</li>
+  <li><strong>InferenceIQ</strong>, the tester. It knows nothing about hotels or leave, so it works for any app.</li>
+</ul>
+
+<pre><code class="language-mermaid">flowchart LR
+  Q([Test question]) --&gt; A[Assistant&lt;br/&gt;finds the policy paragraphs]
+  A --&gt; I[InferenceIQ&lt;br/&gt;calls the model, times it]
+  I --&gt; M[Model in Ollama]
+  M --&gt; I
+  I --&gt; G[Graders&lt;br/&gt;pass or fail, with a reason]
+  G --&gt; DB[(Database)]
+  I --&gt; DB
+  DB --&gt; R[Reports and&lt;br/&gt;release decisions]
+</code></pre>
+
+<p>It is one .NET application with a SQLite database (a database in a single file). No servers to set up.</p>
+
+<p>Here is what got recorded when the 3B model answered one question:</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Step</th>
+      <th>Input tokens</th>
+      <th>Output tokens</th>
+      <th>Time</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Search the documents</td>
+      <td>13</td>
+      <td>-</td>
+      <td>0.2 s</td>
+    </tr>
+    <tr>
+      <td>Write the answer</td>
+      <td>484</td>
+      <td>42</td>
+      <td>31.3 s</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>About 20 of those 31 seconds went on <em>reading</em> the prompt, before the model wrote anything.</p>
+
+<hr />
+
+<h2 id="6-the-seven-features">6. The seven features</h2>
+
+<p>Think of hiring someone to answer staff questions. You would set them a test, mark it, compare candidates, check who you can afford, and plan for sick days. InferenceIQ does the same for AI models.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>#</th>
+      <th>Feature</th>
+      <th>The everyday version</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>Measure and test</td>
+      <td>Set an exam and keep every answer sheet</td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>Deeper evaluation</td>
+      <td>Compare two candidates fairly</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>Dashboard</td>
+      <td>The report card</td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>Routing simulation</td>
+      <td>Who should get which question?</td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>Release gate</td>
+      <td>Should the new hire replace the current one?</td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td>Failure drills</td>
+      <td>The fire drill</td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td>Replay demo</td>
+      <td>Show your work to others</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="61-measure-and-test">6.1 Measure and test</h3>
+
+<p><strong>The problem.</strong> You ask a model a question and an answer appears. Was it right? How long did it take? What did it cost? By tomorrow you will not remember.</p>
+
+<p><strong>What it does.</strong> Every time a model is called, the tool writes down:</p>
+
+<ul>
+  <li>which model was used, with which settings;</li>
+  <li>how much text went in and came out, counted in <em>tokens</em> (pieces of words);</li>
+  <li>where the time went: waking the model up, reading the question, writing the answer;</li>
+  <li>any error, and an estimated cost.</li>
+</ul>
+
+<p>Then it marks the answer pass or fail.</p>
+
+<p><strong>Example.</strong> The record in section 5 shows one answer taking 31 seconds, about 20 of them spent just reading. Without the record, I would only have known that it felt slow.</p>
+
+<p>Two safety touches. A <em>dry run</em> tells me how big a test will be before anything runs, like a quote before the work starts. And if a long test is interrupted, it carries on where it stopped.</p>
+
+<p><strong>Why it matters.</strong> Every other feature reads these records. If something was not measured, it is left blank. A blank says “I don’t know”; a zero would be a lie.</p>
+
+<h3 id="62-deeper-evaluation">6.2 Deeper evaluation</h3>
+
+<p><strong>The problem.</strong> Model A passes 10 questions and model B passes 9. Is A better, or was it luck?</p>
+
+<p><strong>What it does.</strong> Both models get exactly the same questions, and the tool looks at where they <strong>differ</strong>. It then says how big the gap is and how sure it can be. With too few questions, it says so and refuses to pick a winner.</p>
+
+<p>It also helps find <em>where</em> a wrong answer came from. The assistant works in two steps:</p>
+
+<ol>
+  <li><strong>Search:</strong> find the right paragraphs in the company policies.</li>
+  <li><strong>Answer:</strong> the model reads them and replies.</li>
+</ol>
+
+<p>To tell which step failed, the tool can skip the search and hand the model the correct paragraphs (I call this <em>frozen context</em>). It is an open-book exam with the book already open at the right page.</p>
+
+<p><strong>Example.</strong> If the model is still wrong with the right page in front of it, a better search will not help.</p>
+
+<p><strong>Why it matters.</strong> The two problems have completely different fixes, and guessing wrong wastes days.</p>
+
+<h3 id="63-dashboard">6.3 Dashboard</h3>
+
+<p><strong>The problem.</strong> Hundreds of saved records are not something a person wants to read one by one.</p>
+
+<p><strong>What it does.</strong> It is a web page on my own computer showing each test run:</p>
+
+<ul>
+  <li>a score for each model on each kind of question;</li>
+  <li>a line around each score showing the range the true score could be in;</li>
+  <li>time and estimated cost;</li>
+  <li>the questions each model got wrong, and which check they failed.</li>
+</ul>
+
+<p>It only reads the data. Nothing can be changed from it.</p>
+
+<p><strong>Why the lines matter.</strong> “92%” sounds precise. If it comes from 11 right out of 12, the true figure could be anywhere from about 65% to 99%. A long line on a chart shows that at a glance.</p>
+
+<h3 id="64-routing-simulation">6.4 Routing simulation</h3>
+
+<p><strong>The problem.</strong> A clinic sends simple cases to a nurse and hard ones to a specialist. Could we send easy questions to a small, cheap model and hard ones to a big one? Choosing a model for each question is called <em>routing</em>.</p>
+
+<p><strong>What it does.</strong> It does not build that system. It asks “what would have happened if we had?” using answers already saved, so no model runs again. It tries several rules, such as:</p>
+
+<ul>
+  <li>always use the smallest model;</li>
+  <li>always use the biggest;</li>
+  <li>use the cheapest one that did well enough in practice.</li>
+</ul>
+
+<p>It also shows a perfect chooser who knows in advance which model will get each question right. Nobody can do that, but it tells you the most you could ever gain.</p>
+
+<p><strong>To keep it fair,</strong> a rule is chosen using <em>practice questions</em> and judged on separate <em>exam questions</em> it has never seen.</p>
+
+<p><strong>Example.</strong> The realistic rule matched “always use the biggest” (83% correct) and was only about 10% cheaper in simulated cost. Not worth building yet.</p>
+
+<h3 id="65-release-gate">6.5 Release gate</h3>
+
+<p><strong>The problem.</strong> A cheaper model looks promising. Someone wants to switch on Friday afternoon.</p>
+
+<p><strong>What it does.</strong> It compares the model in use (the <em>champion</em>) with the newcomer (the <em>challenger</em>) and gives one of three answers:</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Answer</th>
+      <th>Meaning</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Pass</strong></td>
+      <td>It meets the pass mark, and at worst it is only slightly behind</td>
+    </tr>
+    <tr>
+      <td><strong>Fail</strong></td>
+      <td>It is clearly worse, or below the pass mark</td>
+    </tr>
+    <tr>
+      <td><strong>Inconclusive</strong></td>
+      <td>There is not enough evidence either way</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>“Slightly behind” means no more than 5 points out of 100. Inconclusive does not switch anything; I would have to overrule it and write down why. Every decision goes into a logbook that can be added to but not edited, and I can go back to the previous champion.</p>
+
+<p><strong>Why it matters.</strong> “We could not tell” is very different from “it is fine”. This gate still has a flaw, which the next post shows.</p>
+
+<h3 id="66-failure-drills">6.6 Failure drills</h3>
+
+<p><strong>The problem.</strong> Models, like any software, sometimes stop answering. You do not want to discover your backup plan is broken on that day.</p>
+
+<p><strong>What it does.</strong> It breaks a model <strong>on purpose</strong>, like a fire drill, and watches three defences:</p>
+
+<ul>
+  <li><strong>Retry:</strong> try again, in case it was a hiccup.</li>
+  <li><strong>Fallback:</strong> ask a backup model instead.</li>
+  <li><strong>Circuit breaker:</strong> after repeated failures, stop calling the broken model for a while. It works like a fuse that trips, then is tested again later.</li>
+</ul>
+
+<p><strong>Example.</strong> I made the first model fail every time. The first three questions tried it twice each, then used the backup. The breaker then tripped, and the next four went straight to the backup. All seven were answered.</p>
+
+<p>The tool can also estimate how an unreliable model would change which choice is best. Drills are clearly labelled so they are not mistaken for real results.</p>
+
+<h3 id="67-replay-demo">6.7 Replay demo</h3>
+
+<p><strong>The problem.</strong> My results live on my laptop. To check them, you would need the project, the models and hours of computing.</p>
+
+<p><strong>What it does.</strong> It packs saved results into a folder of web pages. Anyone could open it and browse the scores without running any AI. It is a recording of the match, not a new match, and the page says so.</p>
+
+<p>Before packing, it leaves out what the models wrote (unless I ask for it), and refuses to continue if it spots something that looks like a password. I have not published it online yet.</p>
+
+<p><strong>Why it matters.</strong> “Trust me, it worked” is weak. “Here are the records” is better.</p>
+
+<p>All seven work on my laptop with models running locally. I have not tested any paid cloud model.</p>
+
+<hr />
+
+<h2 id="7-why-i-made-these-choices">7. Why I made these choices</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>What I did</th>
+      <th>Why</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Built it, although tools exist</td>
+      <td>I wanted to understand the whole loop, and to have a project that shows that understanding</td>
+    </tr>
+    <tr>
+      <td>The tester makes every model call itself, with no gateway in between</td>
+      <td>If another layer quietly retries or switches models, the timings and costs are wrong</td>
+    </tr>
+    <tr>
+      <td>Plain code marks the answers, not another AI</td>
+      <td>Same answer, same mark, every time, and I can read the rule that failed it</td>
+    </tr>
+    <tr>
+      <td>Used a made-up company</td>
+      <td>No real company data, and I control what the correct answer is</td>
+    </tr>
+    <tr>
+      <td>Kept the assistant and the tester apart</td>
+      <td>So the measuring tool cannot be tuned to the thing it measures</td>
+    </tr>
+    <tr>
+      <td>Ran everything locally</td>
+      <td>No bills while learning, and a check on whether local models are good enough</td>
+    </tr>
+    <tr>
+      <td>Used one application and a single-file database</td>
+      <td>No servers to run, on a laptop with little spare memory</td>
+    </tr>
+    <tr>
+      <td>Versioned every configuration</td>
+      <td>So any result can be traced to exactly what produced it</td>
+    </tr>
+    <tr>
+      <td>Wrote pass marks before running</td>
+      <td>So I could not move them to suit a favourite model</td>
+    </tr>
+    <tr>
+      <td>Labelled every result <code class="language-plaintext highlighter-rouge">Mock</code>, <code class="language-plaintext highlighter-rouge">LiveLocal</code>, <code class="language-plaintext highlighter-rouge">LiveCloud</code> or <code class="language-plaintext highlighter-rouge">Replay</code></td>
+      <td>So a fake test result can never pass as a real one</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>The trade-off of building it myself: I had to write retry, backup and circuit-breaker code that a ready-made gateway would have given me.</p>
+
+<hr />
+
+<h2 id="8-what-it-is-built-with">8. What it is built with</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>Tool</th>
+      <th>What I use it for</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>.NET 10 and C#</strong></td>
+      <td>The whole tester, the assistant and the command line</td>
+    </tr>
+    <tr>
+      <td><strong>Microsoft.Extensions.AI</strong></td>
+      <td>One common way to talk to models</td>
+    </tr>
+    <tr>
+      <td><strong>OllamaSharp</strong></td>
+      <td>Connecting .NET to Ollama</td>
+    </tr>
+    <tr>
+      <td><strong>Ollama</strong></td>
+      <td>Running the models on my laptop</td>
+    </tr>
+    <tr>
+      <td><strong>Llama 3.2 (1B, 3B), Qwen 3.5 (4B)</strong></td>
+      <td>The models being tested (free to download, each under its own licence)</td>
+    </tr>
+    <tr>
+      <td><strong>nomic-embed-text</strong></td>
+      <td>Turns text into numbers so the assistant can search the policies</td>
+    </tr>
+    <tr>
+      <td><strong>SQLite</strong></td>
+      <td>Storing every call, answer, mark and decision</td>
+    </tr>
+    <tr>
+      <td><strong>OpenTelemetry</strong></td>
+      <td>A standard way to trace each request, without recording what was said</td>
+    </tr>
+    <tr>
+      <td><strong>System.CommandLine, YamlDotNet</strong></td>
+      <td>The commands, and reading the policy files’ headers</td>
+    </tr>
+    <tr>
+      <td><strong>React, TypeScript, Vite</strong></td>
+      <td>The dashboard</td>
+    </tr>
+    <tr>
+      <td><strong>xUnit</strong></td>
+      <td>Automated tests</td>
+    </tr>
+    <tr>
+      <td><strong>GitHub Spec Kit</strong></td>
+      <td>Writing specs before code</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>Claude Code, which I used to write much of it, is a commercial tool and not open source.</p>
+
+<hr />
+
+<h2 id="9-how-i-built-it-spec-first-then-code">9. How I built it: spec first, then code</h2>
+
+<p>I used <strong>Claude Code</strong> with <strong>GitHub Spec Kit</strong> for spec-driven development. Each of the seven features above was built this way, with its own spec.</p>
+
+<pre><code class="language-mermaid">flowchart LR
+  C[Rules for&lt;br/&gt;the project] --&gt; S[Spec&lt;br/&gt;what and why] --&gt; P[Plan&lt;br/&gt;how] --&gt; T[Task list] --&gt; I[Code] --&gt; V[Proof it works]
+</code></pre>
+
+<p>The project rules , Spec Kit calls this a “constitution” include:</p>
+<ul>
+  <li>Never invent a result or a number.</li>
+  <li>A feature is not done until its tests have run.</li>
+  <li>Never weaken a test to make it pass without writing down why.</li>
+  <li>Never spend money on AI calls without explicit permission.</li>
+</ul>
+
+<hr />
+
+<h2 id="10-what-you-can-take-away">10. What you can take away</h2>
+
+<p>You do not need my code to use these.</p>
+
+<ol>
+  <li><strong>Write down “good enough” before you test.</strong> A score means little without a pass mark chosen in advance.</li>
+  <li><strong>Count cost per correct answer</strong>, not cost per call. The cheapest call can be the most expensive result.</li>
+  <li><strong>Read the wrong answers before switching models.</strong> The fix may be one sentence in the prompt. The next post shows one.</li>
+  <li><strong>Treat a change to a prompt, model or setting as a release.</strong> Test it first and keep a way back.</li>
+  <li><strong>Ask “how many questions, and what range?”</strong> for any score or green tick.</li>
+  <li><strong>Allow “we cannot tell” as a result.</strong> Forcing a yes or no invents certainty.</li>
+  <li><strong>Use ordinary code where it can do the job</strong>, such as checking a number. It is cheaper and repeatable.</li>
+  <li><strong>Estimate the best case before building something clever.</strong> If perfect routing saves little, skip the router.</li>
+  <li><strong>Save the answers, not just the scores.</strong> You can then fix a marking mistake without running the models again.</li>
+  <li><strong>When an AI writes your code, write the requirements yourself</strong> and ask for proof that they were met.</li>
+</ol>
+
+<hr />
+
+<h2 id="whats-next">What’s next</h2>
+
+<p>How the 3 small local models get tested, and how the three models performed, and an analysis of wrong answers.</p>]]></content><author><name>Ujwal Iyer</name></author><category term="AI Projects" /><category term="Product Management" /><category term="Learning by Building" /><category term="LLM Evaluation" /><category term="Ollama" /><category term=".NET" /><category term="SQLite" /><category term="RAG" /><category term="Local AI" /><category term="Product Management" /><summary type="html"><![CDATA[A plain-language introduction to InferenceIQ: the problem, its seven features, why I made each choice, the open-source tools behind it and what you can take away.]]></summary></entry><entry><title type="html">A working raspberry pi voice chat bot version 1</title><link href="https://ujwaliyer.com/posts/VoiceChatbot-v1/" rel="alternate" type="text/html" title="A working raspberry pi voice chat bot version 1" /><published>2025-11-25T00:00:00+05:30</published><updated>2025-11-25T00:00:00+05:30</updated><id>https://ujwaliyer.com/posts/VoiceChatbot-v1</id><content type="html" xml:base="https://ujwaliyer.com/posts/VoiceChatbot-v1/"><![CDATA[<p>This post walks through the full system I built:</p>
 <ul>
   <li>Architecture</li>
   <li>Libraries and tools</li>
